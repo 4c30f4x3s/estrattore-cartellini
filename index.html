@@ -1,0 +1,260 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Estrattore Cartellini - Rel 1.0</title>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/2.16.105/pdf.min.js"></script>
+    <script src="https://unpkg.com/docx@8.2.3/build/index.umd.js"></script>
+    
+    <style>
+        body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; background-color: #f4f7f6; padding: 40px; text-align: center; }
+        .container { background: white; padding: 30px; border-radius: 10px; box-shadow: 0 4px 8px rgba(0,0,0,0.1); max-width: 700px; margin: auto; }
+        h1 { color: #2c3e50; }
+        .drop-zone { border: 2px dashed #3498db; padding: 40px; margin: 20px 0; border-radius: 10px; background-color: #ecf0f1; cursor: pointer; transition: 0.3s; }
+        .drop-zone.dragover { background-color: #d1e8e4; border-color: #27ae60; }
+        button { background-color: #27ae60; color: white; border: none; padding: 12px 24px; font-size: 16px; border-radius: 5px; cursor: pointer; display: none; margin: auto;}
+        button:hover { background-color: #2ecc71; }
+        #status { margin-top: 20px; font-weight: bold; color: #2c3e50; font-size: 16px; }
+        #errorLog { color: #e74c3c; font-size: 14px; margin-top: 10px; font-weight: bold; }
+        
+        #debugArea { margin-top: 30px; text-align: left; display: none; }
+        #debugArea h3 { font-size: 14px; color: #7f8c8d; }
+        #debugText { width: 100%; height: 150px; background: #2c3e50; color: #ecf0f1; font-family: monospace; font-size: 12px; padding: 10px; border-radius: 5px; border: none; resize: vertical; }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <h1>Estrattore Cartellini (Release 1.0)</h1>
+    <p>Lettura Dinamica del Mese e Anno attivata</p>
+    
+    <div class="drop-zone" id="dropZone">
+        Clicca qui per selezionare il PDF<br>oppure trascinalo qui
+    </div>
+    <input type="file" id="fileInput" accept="application/pdf" style="display: none;">
+    
+    <button id="downloadBtn" onclick="generateWord()">Elabora e Scarica Word</button>
+    <div id="status">In attesa del file...</div>
+    <div id="errorLog"></div>
+
+    <div id="debugArea">
+        <h3>Monitor Debug:</h3>
+        <textarea id="debugText" readonly></textarea>
+    </div>
+</div>
+
+<script>
+    pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/2.16.105/pdf.worker.min.js';
+    
+    let extractedText = "";
+
+    const dropZone = document.getElementById('dropZone');
+    const fileInput = document.getElementById('fileInput');
+    const statusDiv = document.getElementById('status');
+    const errorDiv = document.getElementById('errorLog');
+    const debugArea = document.getElementById('debugArea');
+    const debugText = document.getElementById('debugText');
+
+    dropZone.addEventListener('click', () => fileInput.click());
+    fileInput.addEventListener('change', (e) => { if(e.target.files.length > 0) processFile(e.target.files[0]); });
+    dropZone.addEventListener('dragover', (e) => { e.preventDefault(); dropZone.classList.add('dragover'); });
+    dropZone.addEventListener('dragleave', () => dropZone.classList.remove('dragover'));
+    dropZone.addEventListener('drop', (e) => { e.preventDefault(); dropZone.classList.remove('dragover'); if(e.dataTransfer.files.length > 0) processFile(e.dataTransfer.files[0]); });
+
+    function processFile(file) {
+        errorDiv.innerText = ""; 
+        debugArea.style.display = "none";
+        document.getElementById('downloadBtn').style.display = "none";
+
+        if (file.type !== "application/pdf") { statusDiv.innerText = "Attenzione: Il file non è un PDF."; return; }
+        
+        statusDiv.innerText = "Lettura del PDF in corso...";
+        
+        const reader = new FileReader();
+        reader.onload = async function() {
+            try {
+                const typedarray = new Uint8Array(this.result);
+                const pdf = await pdfjsLib.getDocument({data: typedarray}).promise;
+                extractedText = "";
+                
+                for (let i = 1; i <= pdf.numPages; i++) {
+                    const page = await pdf.getPage(i);
+                    const textContent = await page.getTextContent();
+                    const pageText = textContent.items.map(item => item.str).join(" ");
+                    extractedText += pageText + " ";
+                }
+                
+                debugText.value = extractedText;
+                debugArea.style.display = "block";
+
+                statusDiv.innerText = "✅ PDF scansionato con successo! Clicca il tasto verde.";
+                document.getElementById('downloadBtn').style.display = "block";
+            } catch (err) {
+                statusDiv.innerText = "❌ Errore nella lettura del PDF.";
+                errorDiv.innerText = "Dettaglio errore: " + (err.message || err);
+            }
+        };
+        reader.readAsArrayBuffer(file);
+    }
+
+    function convertiInDecimali(oreMinuti) {
+        let text = oreMinuti.trim();
+        let isNegative = text.startsWith('-');
+        let time = text.replace('-', '').trim();
+        let parts = time.split(':');
+        if(parts.length < 2) return oreMinuti;
+        let ore = parseInt(parts[0], 10);
+        let minuti = parseInt(parts[1], 10);
+        let dec = (ore + (minuti / 60)).toFixed(2);
+        return isNegative ? "-" + dec : dec;
+    }
+
+    async function generateWord() {
+        statusDiv.innerText = "Analisi Rel 1.0 in corso...";
+        errorDiv.innerText = "";
+        
+        try {
+            // Lavaggio del testo
+            let rawText = extractedText.replace(/[\n\r",;><\(\)\[\]]/g, " ").replace(/\s+/g, " ");
+            
+            // --- NOVITA': ESTRAZIONE DINAMICA MESE E ANNO ---
+            let mese = "XX";
+            let anno = "XXXX";
+            // Cerca un formato data tipo DD/MM/YYYY
+            let regexData = /\b\d{2}\/(\d{2})\/(\d{4})\b/; 
+            let dataMatch = rawText.match(regexData);
+            
+            if (dataMatch) {
+                mese = dataMatch[1]; // Prende il mese (es. 02)
+                anno = dataMatch[2]; // Prende l'anno (es. 2026)
+            }
+            
+            // Divide il testo usando i giorni
+            let blocchi = rawText.split(/(?=\b(?:dom|lun|mar|mer|gio|ven|sab)\b)/);
+            
+            let paragrafiWord = [];
+            paragrafiWord.push(new docx.Paragraph({ 
+                children: [new docx.TextRun({ text: `Dettaglio Giornaliero Timbrature - ${mese}/${anno}`, bold: true, size: 32 })],
+                spacing: { after: 300 }
+            }));
+
+            let giornoMese = 1;
+            let giorniTrovati = 0;
+
+            blocchi.forEach(blocco => {
+                let bloccoPulito = blocco.trim();
+                let matchGiorno = bloccoPulito.match(/^(dom|lun|mar|mer|gio|ven|sab)\b/);
+                
+                if (matchGiorno && giornoMese <= 31) {
+                    giorniTrovati++;
+                    let nomeGiorno = matchGiorno[1].charAt(0).toUpperCase() + matchGiorno[1].slice(1).toLowerCase();
+                    // Ora usa il mese estratto dinamicamente!
+                    let dataStringa = `${giornoMese.toString().padStart(2, '0')}/${mese} (${nomeGiorno})`;
+                    giornoMese++;
+
+                    paragrafiWord.push(new docx.Paragraph({
+                        children: [new docx.TextRun({ text: dataStringa, bold: true, size: 24 })],
+                        bullet: { level: 0 },
+                        spacing: { before: 100 }
+                    }));
+
+                    if (bloccoPulito.toUpperCase().includes("FEST")) {
+                        paragrafiWord.push(new docx.Paragraph({ children: [new docx.TextRun({ text: "Festivo", size: 24 })], bullet: { level: 1 }}));
+                        return;
+                    } else if (nomeGiorno === "Sab" && !bloccoPulito.match(/\d{2}:\d{2}/)) {
+                        paragrafiWord.push(new docx.Paragraph({ children: [new docx.TextRun({ text: "Sabato", size: 24 })], bullet: { level: 1 }}));
+                        return;
+                    }
+
+                    // TIMBRATURE
+                    let regexTimbrature = /(\d{2}):?(\d{2})\s*([EUO0])/gi;
+                    let orariMatch = [...bloccoPulito.matchAll(regexTimbrature)];
+                    
+                    let timbratureArr = [];
+                    let currentEntrata = "";
+
+                    for (let match of orariMatch) {
+                        let ore = match[1];
+                        let min = match[2];
+                        let tipo = match[3].toUpperCase();
+
+                        if (tipo === '0' || tipo === 'O') tipo = 'U';
+
+                        if (tipo === 'E') {
+                            currentEntrata = `${ore}:${min} (E)`;
+                        } else if (tipo === 'U') {
+                            if (currentEntrata) {
+                                timbratureArr.push(`${currentEntrata} - ${ore}:${min} (U)`);
+                                currentEntrata = "";
+                            } else {
+                                timbratureArr.push(`? - ${ore}:${min} (U)`);
+                            }
+                        }
+                    }
+                    if (currentEntrata) timbratureArr.push(currentEntrata);
+                    
+                    let stringaTimbrature = timbratureArr.length > 0 ? timbratureArr.join(' | ') : 'Nessuna';
+                    paragrafiWord.push(new docx.Paragraph({
+                        children: [
+                            new docx.TextRun({ text: "Timbrature: ", bold: true, size: 24 }),
+                            new docx.TextRun({ text: stringaTimbrature, size: 24 })
+                        ],
+                        bullet: { level: 1 }
+                    }));
+
+                    // VOCI 
+                    let regexVoci = /([a-zA-Z]{3,})\s*(-?\d{1,2}:\d{2})/g;
+                    let vociMatch = [...bloccoPulito.matchAll(regexVoci)];
+                    let vociTrovate = [];
+
+                    for (let match of vociMatch) {
+                        let nomeVoce = match[1].toUpperCase();
+                        if (nomeVoce.length < 3 || ["SAB", "FEST", "LND"].includes(nomeVoce)) continue;
+                        
+                        let valoreDecimale = convertiInDecimali(match[2]);
+                        vociTrovate.push(`${nomeVoce} ${valoreDecimale}`);
+                    }
+
+                    if (vociTrovate.length > 0) {
+                        paragrafiWord.push(new docx.Paragraph({
+                            children: [
+                                new docx.TextRun({ text: "Voci (Decimali): ", bold: true, size: 24 }),
+                                new docx.TextRun({ text: vociTrovate.join(', '), size: 24 })
+                            ],
+                            bullet: { level: 1 }
+                        }));
+                    }
+                }
+            });
+
+            if (giorniTrovati === 0) {
+                throw new Error("Nessun giorno riconosciuto. Controlla il Monitor Debug per vedere il testo estratto.");
+            }
+
+            const doc = new docx.Document({
+                creator: "Estrattore LND 1.0",
+                sections: [{ properties: {}, children: paragrafiWord }]
+            });
+
+            const blob = await docx.Packer.toBlob(doc);
+            const url = window.URL.createObjectURL(blob);
+            const a = document.createElement("a");
+            a.href = url;
+            // Il nome del file salvato indicherà automaticamente il mese elaborato
+            a.download = `Report_Cartellino_${mese}_${anno}.docx`;
+            document.body.appendChild(a);
+            a.click();
+            document.body.removeChild(a);
+            window.URL.revokeObjectURL(url);
+            
+            statusDiv.innerText = `✅ Successo! Generati dati per ${giorniTrovati} giorni del ${mese}/${anno}.`;
+        } catch (err) {
+            statusDiv.innerText = "❌ Operazione bloccata.";
+            errorDiv.innerText = "Dettaglio errore: " + (err.message || err);
+            console.error(err);
+        }
+    }
+</script>
+</body>
+</html>
